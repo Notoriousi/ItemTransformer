@@ -40,6 +40,7 @@ public abstract class PaletteWidgetMixin {
 
         Minecraft client = Minecraft.getInstance();
         if (client == null || client.player == null || client.getConnection() == null) return;
+        if (client.player.isCreative()) return;
 
         int selectedSlot = client.player.getInventory().getSelectedSlot();
         ItemStack held = client.player.getInventory().getItem(selectedSlot);

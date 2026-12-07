@@ -13,6 +13,7 @@ import net.fabricmc.fabric.api.networking.v1.ServerPlayNetworking;
 import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.network.chat.Component;
 import net.minecraft.server.level.ServerPlayer;
+import net.minecraft.world.level.GameType;
 import net.minecraft.world.item.Item;
 import net.minecraft.world.item.ItemStack;
 import org.slf4j.Logger;
@@ -39,6 +40,7 @@ public class ItemTransformerMod implements ModInitializer {
             // Server handler.
             ServerPlayNetworking.registerGlobalReceiver(TransformItemPayload.TYPE, (payload, context) -> {
                 ServerPlayer player = context.player();
+                if (player.gameMode.getGameModeForPlayer() == GameType.CREATIVE) return;
                 int heldSlot = payload.heldSlot();
                 int sourceSlot = payload.sourceSlot();
                 if (!isValidSlot(heldSlot) || !isValidSlot(sourceSlot)) {
@@ -139,6 +141,7 @@ public class ItemTransformerMod implements ModInitializer {
             // Server handler: shulker transform.
             ServerPlayNetworking.registerGlobalReceiver(TransformShulkerPayload.TYPE, (payload, context) -> {
                 ServerPlayer player = context.player();
+                if (player.gameMode.getGameModeForPlayer() == GameType.CREATIVE) return;
                 int heldSlot = payload.heldSlot();
                 int shulkerSlot = payload.shulkerSlot();
                 int shulkerSubSlot = payload.shulkerSubSlot();
@@ -271,15 +274,58 @@ public class ItemTransformerMod implements ModInitializer {
             toCount = maxStack;
         }
 
+        // Check for space BEFORE consuming the source so a failed placement
+        // does not destroy the source items.
         // Consume from pool (held slot is destination, not double-counted).
         long toConsume = (long) toCount * tgtCost / srcCost;
+        // Safety: never consume more than what we actually have.
+        if (toConsume > total) {
+            toConsume = total;
+        }
         int heldCount = player.getInventory().getItem(heldSlot).getCount();
-        long poolToConsume = Math.max(0, toConsume - heldCount);
-        consumeSourceFromPool(player, heldSlot, sourceItem, Math.min(poolToConsume, pool));
+        int fromHeld = (int) Math.min(heldCount, toConsume);
+        boolean heldSlotWillBeEmpty = (fromHeld >= heldCount);
+
+        int freeSlot = findFreeSlot(player, heldSlot);
+        if (freeSlot == -1 && !heldSlotWillBeEmpty) {
+            LOGGER.warn("ItemTransformer: no space for aggregated output");
+            return false;
+        }
+
+        // Save leftover from held slot (what placeOverflow will overwrite).
+        if (fromHeld >= heldCount) {
+            player.getInventory().setItem(heldSlot, ItemStack.EMPTY);
+        } else if (fromHeld > 0) {
+            player.getInventory().getItem(heldSlot).shrink(fromHeld);
+        }
+        long fromPool = Math.max(0, toConsume - fromHeld);
+        consumeSourceFromPool(player, heldSlot, sourceItem, Math.min(fromPool, pool));
 
         // Place target in held slot, overflow to inventory/shulkers.
-        placeOverflow(player, heldSlot, targetItem, -1, -1, -1, toCount);
+        // prefer a free slot so leftover held source is kept; held slot only if empty
+        if (freeSlot != -1) {
+            placeOverflow(player, freeSlot, targetItem, -1, -1, -1, toCount);
+        } else {
+            placeOverflow(player, heldSlot, targetItem, -1, -1, -1, toCount);
+        }
         return true;
+    }
+
+    private static int findFreeSlot(ServerPlayer player, int... exclude) {
+        java.util.Set<Integer> excluded = new java.util.HashSet<>();
+        for (int e : exclude) {
+            excluded.add(e);
+        }
+        var items = player.getInventory().getNonEquipmentItems();
+        for (int i = 0; i < items.size(); i++) {
+            if (excluded.contains(i)) {
+                continue;
+            }
+            if (items.get(i).isEmpty()) {
+                return i;
+            }
+        }
+        return -1;
     }
 
     /** Consumes `amount` of `sourceItem` from inventory and shulkers (excluding held slot). */

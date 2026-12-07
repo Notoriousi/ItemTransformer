@@ -1,5 +1,6 @@
 package dev.tr7zw.itemtransformer.util;
 
+import dev.tr7zw.itemtransformer.config.ItemTransformerConfig;
 import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.world.item.Item;
 import net.minecraft.world.item.ItemStack;
@@ -10,12 +11,30 @@ import java.util.*;
 /** Two items are transformable if they share the same family. */
 public final class ItemFamilyUtil {
 
+    // ---- Copper shape tables (single source of truth) ----
+    // Copper item names are (waxed_)? + <oxidation prefix> + <shape>. Three groups, kept separate:
+    //  (a) COPPER_INGOT_ITEMS — each oxidizes only into its own 4 states (gated by allowCopperOxidation),
+    //      never reshaped into another shape.
+    //  (b) COPPER_BLOCK_VARIANTS — the cut family, cross-reshaping within one wax state.
+    //  (c) plain copper block — its own family per wax state (1 block = 4 cut copper).
+    private static final String[] COPPER_INGOT_ITEMS = {
+            "copper_door", "copper_trapdoor", "copper_chain", "copper_bars",
+            "lightning_rod", "copper_lantern", "copper_bulb", "copper_chest", "copper_golem_statue"
+    };
+    private static final String[] COPPER_BLOCK_VARIANTS = {
+            "cut_copper", "cut_copper_stairs", "cut_copper_slab", "chiseled_copper", "copper_grate"
+    };
+    // Oxidation names are irregular (exposed/weathered/oxidized drop the "_block" suffix).
+    private static final String[] COPPER_BLOCK_UNWAXED = {"copper_block", "exposed_copper", "weathered_copper", "oxidized_copper"};
+    private static final String[] COPPER_BLOCK_WAXED = {"waxed_copper_block", "waxed_exposed_copper", "waxed_weathered_copper", "waxed_oxidized_copper"};
+
     private static final List<List<String>> FAMILIES = buildFamilies();
 
     private ItemFamilyUtil() {
     }
 
     /** @return true if both items are in the same family. */
+    /** @return true if both items are in the same family (or allowed copper cross-oxidation) and enabled. */
     public static boolean canTransformTo(Item from, Item to) {
         if (from == null || to == null || from == Items.AIR || to == Items.AIR) {
             return false;
@@ -23,16 +42,58 @@ public final class ItemFamilyUtil {
         if (from == to) {
             return true;
         }
+
+        ItemTransformerConfig.Config cfg = ItemTransformerConfig.get();
+
+        // 1) Cross-shape family (copper block variants share a per-state family; everything else is its own).
         Set<Item> family = LazyHolder.FAMILY.get(from);
-        return family != null && family.contains(to);
+        boolean allowed = family != null && family.contains(to);
+        String group = LazyHolder.FAMILY_NAME.get(from);
+
+        // 2) Per-shape oxidation (same wax only, gated by allowCopperOxidation): a door becomes an
+        //    exposed door, but never a chain.
+        if (!allowed && cfg != null && cfg.allowCopperOxidation) {
+            Set<Item> oxidation = LazyHolder.COPPER_OXIDATION.get(from);
+            if (oxidation != null && oxidation.contains(to)) {
+                allowed = true;
+                if (group == null) group = "copper";
+            }
+        }
+
+        if (!allowed) {
+            return false;
+        }
+        // 3) Respect the family's enabled/disabled config.
+        if (group != null && cfg != null && !cfg.isFamilyEnabled(group)) {
+            return false;
+        }
+        return true;
+    }
+
+    public static Set<String> getFamilyGroups() {
+        return LazyHolder.FAMILY_NAME.values().stream().collect(java.util.stream.Collectors.toSet());
     }
 
     /** @return the family set for this item, or null. */
+    /** @return all items this item may be transformed into (its cross-shape family, plus its own
+     *  oxidation states when allowCopperOxidation is on), or null if it has no family. */
     public static Set<Item> getFamily(Item item) {
         if (item == null || item == Items.AIR) {
             return null;
         }
-        return LazyHolder.FAMILY.get(item);
+        Set<Item> base = LazyHolder.FAMILY.get(item);
+        ItemTransformerConfig.Config cfg = ItemTransformerConfig.get();
+        Set<Item> oxidation = (cfg != null && cfg.allowCopperOxidation)
+                ? LazyHolder.COPPER_OXIDATION.get(item) : null;
+        if (base == null) {
+            return oxidation;
+        }
+        if (oxidation == null) {
+            return base;
+        }
+        Set<Item> union = new LinkedHashSet<>(base);
+        union.addAll(oxidation);
+        return union;
     }
 
     /** slab=1, block=2, door=4 */
@@ -70,7 +131,6 @@ public final class ItemFamilyUtil {
     }
 
     // Family definitions.
-
     private static List<List<String>> buildFamilies() {
         List<List<String>> families = new ArrayList<>();
 
@@ -100,25 +160,23 @@ public final class ItemFamilyUtil {
 
 
         // Copper: grouped by oxidation state; waxed is a separate family from unwaxed.
+        // Plain copper block: own 4-state family per wax state (kept separate from the cut family).
+        families.add(Arrays.asList(COPPER_BLOCK_UNWAXED));
+        families.add(Arrays.asList(COPPER_BLOCK_WAXED));
+        // Cut family: 5 cut shapes cross-reshape in one step, across all 4 oxidation states.
         String[] copperPrefixes = {"", "exposed_", "weathered_", "oxidized_"};
-        for (String p : copperPrefixes) {
-            String base = p.isEmpty() ? "copper_block" : p + "copper";
-            List<String> shapes = List.of(
-                    base,
-                    p + "chiseled_copper",
-                    p + "cut_copper",
-                    p + "cut_copper_slab",
-                    p + "cut_copper_stairs",
-                    p + "copper_grate");
             // Unwaxed family.
-            families.add(new ArrayList<>(shapes));
+        List<String> copperCutUnwaxed = new ArrayList<>();
             // Waxed family.
-            List<String> waxed = new ArrayList<>();
-            for (String n : shapes) {
-                waxed.add("waxed_" + n);
+        List<String> copperCutWaxed = new ArrayList<>();
+        for (String shape : COPPER_BLOCK_VARIANTS) {
+            for (String p : copperPrefixes) {
+                copperCutUnwaxed.add(p + shape);
+                copperCutWaxed.add("waxed_" + p + shape);
             }
-            families.add(waxed);
         }
+        families.add(copperCutUnwaxed);
+        families.add(copperCutWaxed);
 
         // Stone: raw stone family + smooth/polished stone family (separate).
         families.add(List.of("stone", "stone_slab", "stone_stairs", "stone_wall", "stone_pressure_plate", "stone_button"));
@@ -233,10 +291,11 @@ public final class ItemFamilyUtil {
     }
 
     // Lazy holder.
-
     private static final class LazyHolder {
-        static final Map<String, Item> BY_NAME;
         static final Map<Item, Set<Item>> FAMILY;
+        static final Map<Item, String> FAMILY_NAME;
+        // Each copper item -> its own 4 same-wax oxidation states (per-shape oxidation set).
+        static final Map<Item, Set<Item>> COPPER_OXIDATION;
 
         static {
             Map<String, Item> byName = new HashMap<>();
@@ -255,6 +314,7 @@ public final class ItemFamilyUtil {
             }
 
             Map<Item, Set<Item>> family = new HashMap<>();
+            Map<Item, String> familyName = new HashMap<>();
             for (List<String> fam : FAMILIES) {
                 Set<Item> members = new LinkedHashSet<>();
                 for (String n : fam) {
@@ -266,15 +326,95 @@ public final class ItemFamilyUtil {
                 if (members.isEmpty()) {
                     continue;
                 }
+                String group = determineGroupName(fam);
                 for (Item member : members) {
                     family.put(member, members);
+                    familyName.put(member, group);
                 }
             }
-            BY_NAME = byName;
             FAMILY = family;
+
+            COPPER_OXIDATION = buildCopperOxidation(byName);
+
+            // Ingot-crafted copper items aren't in a cross-shape family; still tag them "copper" for config.
+            for (Item copper : COPPER_OXIDATION.keySet()) {
+                familyName.putIfAbsent(copper, "copper");
+            }
+            FAMILY_NAME = familyName;
         }
 
         private LazyHolder() {
         }
+    }
+
+    /** Map each copper item to its own 4 same-wax oxidation states. Wax is invariant: a door
+     *  becomes an exposed/weathered/oxidized door, never another shape or wax state. */
+    private static Map<Item, Set<Item>> buildCopperOxidation(Map<String, Item> byName) {
+        Map<Item, Set<Item>> map = new HashMap<>();
+        String[] prefixes = {"", "exposed_", "weathered_", "oxidized_"};
+        // 9 ingot-crafted items: 4 unwaxed + 4 waxed states each. Block variants need no set
+        // (already inter-linked in their per-wax family).
+        for (String shape : COPPER_INGOT_ITEMS) {
+            List<String> unwaxed = new ArrayList<>();
+            List<String> waxed = new ArrayList<>();
+            for (String p : prefixes) {
+                unwaxed.add(p + shape);
+                waxed.add("waxed_" + p + shape);
+            }
+            registerCopperOxidation(map, byName, unwaxed);
+            registerCopperOxidation(map, byName, waxed);
+        }
+        return map;
+    }
+
+    private static void registerCopperOxidation(Map<Item, Set<Item>> map, Map<String, Item> byName, List<String> names) {
+        Set<Item> states = new LinkedHashSet<>();
+        for (String n : names) {
+            Item it = byName.get(n);
+            if (it != null) {
+                states.add(it);
+            }
+        }
+        if (states.isEmpty()) {
+            return;
+        }
+        for (Item it : states) {
+            map.put(it, states);
+        }
+    }
+
+    private static String determineGroupName(List<String> items) {
+        if (items == null || items.isEmpty()) return "unknown";
+        String first = items.get(0);
+        if (first.contains("copper")) return "copper";
+        if (first.contains("sandstone")) return "sandstone";
+        if (first.contains("quartz")) return "quartz";
+        if (first.contains("concrete")) return "concrete";
+        if (first.contains("deepslate")) return "deepslate";
+        if (first.contains("terracotta")) return "terracotta";
+        if (first.contains("tuff")) return "tuff";
+        if (first.contains("granite")) return "granite";
+        if (first.contains("andesite")) return "andesite";
+        if (first.contains("diorite")) return "diorite";
+        if (first.contains("siltstone")) return "siltstone";
+        if (first.contains("basalt")) return "basalt";
+        if (first.contains("blackstone")) return "blackstone";
+        if (first.contains("obsidian")) return "obsidian";
+        if (first.contains("dripstone")) return "dripstone";
+        if (first.contains("amethyst")) return "amethyst";
+        if (first.contains("prismarine")) return "prismarine";
+        if (first.contains("purpur")) return "purpur";
+        if (first.contains("calcite")) return "calcite";
+        if (first.contains("resin")) return "resin";
+        if (first.contains("sulfur")) return "sulfur";
+        if (first.contains("cinnabar")) return "cinnabar";
+        if (first.endsWith("_planks")) return "planks";
+        if (first.endsWith("_log") || first.endsWith("_wood")) return "logs";
+        if (first.contains("_log") || first.contains("_wood")) return "logs";
+        // Stone groups (more specific first)
+        if (first.contains("smooth_stone") || first.contains("polished_stone")) return "smooth_stone";
+        if (first.contains("stone_bricks") || first.contains("mossy_stone") || first.contains("mottled_stone")) return "stone_bricks";
+        if (first.equals("stone") || first.startsWith("stone_")) return "stone";
+        return first;
     }
 }
