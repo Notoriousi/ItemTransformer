@@ -26,6 +26,14 @@ public class ItemTransformerMod implements ModInitializer {
     public void onInitialize() {
         LOGGER.info("[ItemTransformer] Mod entrypoint initialized (main)");
 
+        // Seed every known family group into the config file (default: enabled), so server admins
+        // can toggle families directly in config/itemtransformer.json without opening ModMenu.
+        try {
+            ItemTransformerConfig.seedFamilyDefaults(ItemFamilyUtil.getFamilyGroups());
+        } catch (Throwable t) {
+            LOGGER.warn("[ItemTransformer] Could not seed family overrides into config", t);
+        }
+
         try {
             // Register payload types.
             PayloadTypeRegistry.serverboundPlay().register(

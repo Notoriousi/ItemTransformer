@@ -50,7 +50,7 @@ Settings live in `config/itemtransformer.json` and are edited in-game via ModMen
 
 * **Transform feedback** — toggle the chat messages shown after each conversion.
 * **Copper oxidation** — allow or forbid copper transforms across oxidation states (waxed/unwaxed separation is always enforced).
-* **Per-family overrides** — disable individual item families entirely.
+* **Per-family overrides** — disable individual item families entirely. After the first launch, the config file lists **every** known family as `true`; set one to `false` (in the file or via ModMenu) to disable that family until the next restart.
 
 ## Building from source
 
