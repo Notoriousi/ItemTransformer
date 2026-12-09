@@ -27,6 +27,16 @@ public class ItemTransformerConfig {
         }
     }
 
+    static {
+        // transition's ConfigManager writes config/itemtransformer.json relative to the game
+        // directory; ensure the directory exists so the first save() never fails on a bare launch.
+        try {
+            java.nio.file.Files.createDirectories(java.nio.file.Path.of("config"));
+        } catch (Exception ignored) {
+            // if the directory can't be created, ConfigManager logs and falls back to defaults
+        }
+    }
+
     private static final ConfigManager<Config> manager = new ConfigManager<>("itemtransformer", Config::new, null);
 
     public static Config get() {

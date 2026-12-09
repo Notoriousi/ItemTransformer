@@ -25,7 +25,7 @@ Upgrading materials (like slabs into planks) automatically pools resources from 
 * **Family Swapping:** Convert items into matching sibling variants (planks ⇄ stairs, stone bricks ⇄ slabs, quartz shapes, copper oxidation states, etc.).
 * **Smart Aggregation:** Pools items from your hotbar, inventory, and shulker boxes to craft up to a full stack at once. Leftover sources are preserved, never deleted.
 * **Server-Authoritative:** Every conversion is fully validated server-side to ensure safety and prevent dupes, with instant client-side prediction.
-* **Configurable:** Toggle transform feedback, copper cross-oxidation, and individual item families on/off — via the ModMenu config screen or `config/itemtransformer.toml`.
+* **Configurable:** Toggle transform feedback, copper cross-oxidation, and individual item families on/off — via the ModMenu config screen or `config/itemtransformer.json`.
 
 ## Conversion Rates
 
@@ -46,7 +46,7 @@ All conversions are value-conserving — every recipe costs exactly as much as t
 
 ## Configuration
 
-Settings live in `config/itemtransformer.toml` and can be edited in-game via ModMenu:
+Settings live in `config/itemtransformer.json` and are edited in-game via ModMenu (changes are written to the file when you press **Done**):
 
 * **Transform feedback** — toggle the chat messages shown after each conversion.
 * **Copper oxidation** — allow or forbid copper transforms across oxidation states (waxed/unwaxed separation is always enforced).
