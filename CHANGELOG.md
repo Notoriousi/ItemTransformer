@@ -1,5 +1,17 @@
 # Changelog
 
+## v1.4
+
+### Changes
+- Updated to Minecraft 26.4 (fabric-loom 1.19.7, fabric-loader 0.20.1, Gradle 9.9.2)
+
+### Bug Fixes
+- Fixed a bug converting items into doors placing the converted item into the wrong slot — the converted item now replaces the held hotbar slot instead of being moved to a different inventory slot
+- Fixed sign and hanging sign conversions into planks only converting the held stack — equal-cost conversions into a higher-stacking target now pool the source across the inventory (like slabs), gathering up to a full output stack
+- Fixed leftover source items being deleted when the held stack does not divide evenly into the output (e.g. an uneven slab count); leftovers are now merged into existing stacks or stashed in free slots, and the conversion aborts safely if there is no room
+
+---
+
 ## v1.3
 
 ### New

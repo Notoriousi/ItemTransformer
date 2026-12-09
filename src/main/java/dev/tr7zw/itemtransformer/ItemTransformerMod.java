@@ -75,8 +75,13 @@ public class ItemTransformerMod implements ModInitializer {
                 }
 
                 // Aggregation: pool source across inventory + shulker boxes.
-                if (ItemFamilyUtil.itemCost(sourceItem) < ItemFamilyUtil.itemCost(targetItem)
-                        && player.getInventory().getItem(heldSlot).is(sourceItem)) {
+                // Triggers when the target costs more, or when costs are equal but the target
+                // stacks higher than the source (e.g. signs -> planks): equal-cost conversions
+                // into bigger stacks pool like slabs do, consolidating several small stacks.
+                boolean poolsSource = ItemFamilyUtil.itemCost(sourceItem) < ItemFamilyUtil.itemCost(targetItem)
+                        || (ItemFamilyUtil.itemCost(sourceItem) == ItemFamilyUtil.itemCost(targetItem)
+                                && targetItem.getDefaultMaxStackSize() > sourceItem.getDefaultMaxStackSize());
+                if (poolsSource && player.getInventory().getItem(heldSlot).is(sourceItem)) {
                     if (!transformAggregated(player, heldSlot, sourceItem, targetItem)) {
                         player.sendSystemMessage(
                             Component.literal("\u00a7cNot enough " +
@@ -236,7 +241,10 @@ public class ItemTransformerMod implements ModInitializer {
             Item sourceItem, Item targetItem) {
         int srcCost = ItemFamilyUtil.itemCost(sourceItem);
         int tgtCost = ItemFamilyUtil.itemCost(targetItem);
-        if (srcCost >= tgtCost) {
+        // Only reject when the source is strictly MORE expensive than the target.
+        // Equal costs (e.g. signs -> planks) are a valid aggregation case: the
+        // max-stack-size tiebreaker in the dispatch already routed us here for those.
+        if (srcCost > tgtCost) {
             return false;
         }
 
@@ -284,15 +292,15 @@ public class ItemTransformerMod implements ModInitializer {
         }
         int heldCount = player.getInventory().getItem(heldSlot).getCount();
         int fromHeld = (int) Math.min(heldCount, toConsume);
-        boolean heldSlotWillBeEmpty = (fromHeld >= heldCount);
-
-        int freeSlot = findFreeSlot(player, heldSlot);
-        if (freeSlot == -1 && !heldSlotWillBeEmpty) {
-            LOGGER.warn("ItemTransformer: no space for aggregated output");
+        // Source items left over in the held slot when it holds more than the conversion
+        // needs (e.g. an uneven slab count). The output replaces the held slot, so
+        // leftovers must be relocated first instead of being overwritten/deleted.
+        int leftover = heldCount - fromHeld;
+        if (leftover > 0 && !hasRoomForLeftovers(player, heldSlot, sourceItem, leftover)) {
+            LOGGER.warn("ItemTransformer: no space to keep {} leftover source item(s); aborting", leftover);
             return false;
         }
 
-        // Save leftover from held slot (what placeOverflow will overwrite).
         if (fromHeld >= heldCount) {
             player.getInventory().setItem(heldSlot, ItemStack.EMPTY);
         } else if (fromHeld > 0) {
@@ -301,31 +309,104 @@ public class ItemTransformerMod implements ModInitializer {
         long fromPool = Math.max(0, toConsume - fromHeld);
         consumeSourceFromPool(player, heldSlot, sourceItem, Math.min(fromPool, pool));
 
-        // Place target in held slot, overflow to inventory/shulkers.
-        // prefer a free slot so leftover held source is kept; held slot only if empty
-        if (freeSlot != -1) {
-            placeOverflow(player, freeSlot, targetItem, -1, -1, -1, toCount);
-        } else {
-            placeOverflow(player, heldSlot, targetItem, -1, -1, -1, toCount);
+        if (leftover > 0) {
+            stashLeftovers(player, heldSlot, sourceItem, leftover);
         }
+
+        // Place target in the held slot so the converted item replaces the held stack
+        // (matches direct/swap transform behaviour). The output is capped at one stack
+        // above, so the held slot always has room for it.
+        placeOverflow(player, heldSlot, targetItem, -1, -1, -1, toCount);
         return true;
     }
 
-    private static int findFreeSlot(ServerPlayer player, int... exclude) {
-        java.util.Set<Integer> excluded = new java.util.HashSet<>();
-        for (int e : exclude) {
-            excluded.add(e);
+    /** True if `amount` leftover source items can be stashed (room in partial stacks or free slots). */
+    private static boolean hasRoomForLeftovers(ServerPlayer player, int heldSlot, Item sourceItem, int amount) {
+        if (amount <= 0) {
+            return true;
         }
+        int sourceMax = sourceItem.getDefaultMaxStackSize();
+        int room = 0;
         var items = player.getInventory().getNonEquipmentItems();
         for (int i = 0; i < items.size(); i++) {
-            if (excluded.contains(i)) {
+            if (i == heldSlot) {
                 continue;
             }
-            if (items.get(i).isEmpty()) {
-                return i;
+            ItemStack st = player.getInventory().getItem(i);
+            if (st.is(sourceItem) && st.getCount() < sourceMax) {
+                room += sourceMax - st.getCount();
+            } else if (st.isEmpty()) {
+                room += sourceMax;
+            }
+            if (room >= amount) {
+                return true;
             }
         }
-        return -1;
+        // Free shulker slots (skip stacked — writing to one duplicates into the whole stack).
+        for (int i = 0; i < items.size(); i++) {
+            ItemStack box = player.getInventory().getItem(i);
+            if (!ShulkerUtil.isShulkerBox(box) || box.getCount() > 1) {
+                continue;
+            }
+            for (ItemStack inner : ShulkerUtil.getContents(box)) {
+                if (inner.isEmpty()) {
+                    room += sourceMax;
+                }
+                if (room >= amount) {
+                    return true;
+                }
+            }
+        }
+        return room >= amount;
+    }
+
+    /** Moves leftover source items out of the destination (held) slot so the converted
+     *  output can replace it without deleting the leftovers. */
+    private static void stashLeftovers(ServerPlayer player, int heldSlot, Item sourceItem, int amount) {
+        int sourceMax = sourceItem.getDefaultMaxStackSize();
+        int remaining = amount;
+        var items = player.getInventory().getNonEquipmentItems();
+        // 1) Merge into partial stacks of the same item.
+        for (int i = 0; i < items.size() && remaining > 0; i++) {
+            if (i == heldSlot) {
+                continue;
+            }
+            ItemStack st = player.getInventory().getItem(i);
+            if (st.is(sourceItem) && st.getCount() < sourceMax) {
+                int take = Math.min(remaining, sourceMax - st.getCount());
+                st.grow(take);
+                remaining -= take;
+            }
+        }
+        // 2) Empty main inventory slots.
+        for (int i = 0; i < items.size() && remaining > 0; i++) {
+            if (i == heldSlot) {
+                continue;
+            }
+            if (player.getInventory().getItem(i).isEmpty()) {
+                int put = Math.min(remaining, sourceMax);
+                player.getInventory().setItem(i, new ItemStack(sourceItem, put));
+                remaining -= put;
+            }
+        }
+        // 3) Empty shulker slots (skip stacked — writing to one duplicates).
+        for (int i = 0; i < items.size() && remaining > 0; i++) {
+            ItemStack box = player.getInventory().getItem(i);
+            if (!ShulkerUtil.isShulkerBox(box) || box.getCount() > 1) {
+                continue;
+            }
+            var contents = ShulkerUtil.getContents(box);
+            for (int sub = 0; sub < contents.size() && remaining > 0; sub++) {
+                if (contents.get(sub).isEmpty()) {
+                    int put = Math.min(remaining, sourceMax);
+                    ShulkerUtil.setSlot(box, sub, new ItemStack(sourceItem, put));
+                    remaining -= put;
+                }
+            }
+        }
+        if (remaining > 0) {
+            LOGGER.warn("ItemTransformer: could not stash {} leftover source item(s)", remaining);
+        }
     }
 
     /** Consumes `amount` of `sourceItem` from inventory and shulkers (excluding held slot). */

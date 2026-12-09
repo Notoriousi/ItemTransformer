@@ -7,9 +7,9 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: "Tag to release (e.g. v1.2.0)"
+        description: "Tag to release (e.g. v1.4)"
         required: true
-        default: "v1.2.0"
+        default: "v1.4"
 
 permissions:
   contents: write
@@ -30,19 +30,19 @@ jobs:
           distribution: temurin
           java-version: "25"
 
-      - name: Install Gradle 9.7.1
+      - name: Install Gradle 9.9.2
         run: |
           set -euo pipefail
-          curl -fsSL -o /tmp/gradle.zip https://services.gradle.org/distributions/gradle-9.7.1-bin.zip
+          curl -fsSL -o /tmp/gradle.zip https://services.gradle.org/distributions/gradle-9.9.2-bin.zip
           mkdir -p "$HOME/tools"
           unzip -q /tmp/gradle.zip -d "$HOME/tools"
-          echo "$HOME/tools/gradle-9.7.1/bin" >> "$GITHUB_PATH"
-          "$HOME/tools/gradle-9.7.1/bin/gradle" --version
+          echo "$HOME/tools/gradle-9.9.2/bin" >> "$GITHUB_PATH"
+          "$HOME/tools/gradle-9.9.2/bin/gradle" --version
 
       - name: Build with Gradle
         run: |
           set -euo pipefail
-          "$HOME/tools/gradle-9.7.1/bin/gradle" build --no-daemon --stacktrace
+          "$HOME/tools/gradle-9.9.2/bin/gradle" build --no-daemon --stacktrace
 
       - name: List build artifacts
         run: ls -lh build/libs
@@ -66,17 +66,18 @@ jobs:
           body: |
             ItemTransformer ${{ env.RELEASE_TAG }} — a quality-of-life Fabric addon for ItemSwapper.
 
-            **What's new in 1.2**
-            - **Dead code cleanup** — removed unused classes and fields.
-            - **Comments cleanup** — tidied up stale/unnecessary comments.
-            - **ModMenu support** — added a ModMenu entry with a TRender-based config screen (toggle + Done/Reset buttons) and homepage/issues links in the mod info panel.
+            **What's new in 1.4**
+            - Updated to Minecraft 26.4 (fabric-loom 1.19.7, fabric-loader 0.20.1, Gradle 9.9.2)
+            - Fixed a bug converting items into doors placing the converted item into the wrong slot — the converted item now replaces the held hotbar slot instead of being moved to a different inventory slot
+            - Fixed sign and hanging sign conversions into planks only converting the held stack — equal-cost conversions into a higher-stacking target now pool the source across the inventory (like slabs), gathering up to a full output stack
+            - Fixed leftover source items being deleted when the held stack does not divide evenly into the output (e.g. an uneven slab count); leftovers are now merged into existing stacks or stashed in free slots, and the conversion aborts safely if there is no room
 
             **Requirements**
-            - Minecraft 26.3
+            - Minecraft 26.4
             - Fabric Loader 0.15.0+
             - Java 25+
             - Fabric API
-            - ItemSwapper (MC 26.3)
+            - ItemSwapper (MC 26.4)
 
             **Install**: drop the JAR into `.minecraft/mods` and launch.
           files: ${{ steps.jar.outputs.jar }}

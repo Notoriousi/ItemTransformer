@@ -22,7 +22,7 @@ Upgrading materials (like slabs to planks) automatically pools resources from yo
 
 ## Requirements
 
-* Minecraft 26.3
+* Minecraft 26.4
 * Fabric Loader
 * Java 25+
 * Fabric API
